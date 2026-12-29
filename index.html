@@ -520,8 +520,9 @@ const CONFIG = {
     maxDigits: 4,
 
     maxDenominator: 40
-
 };
+
+const CLEAR_SCORE = 2000;
 
 /* ========================================
    ゲーム変数
@@ -554,6 +555,12 @@ let touchStartX = null;
 
 // 現在の難易度
 let currentLevel = 1;
+
+let gameClear = false;
+
+let gameStartTime = 0;
+
+let clearTime = 0;
 
 /* ========================================
    数学関数
@@ -633,14 +640,14 @@ function getLevelRange() {
 
         return {
             min: 10,
-            max: 99
+            max: 25
         };
 
     }
 
     return {
-        min: 100,
-        max: 999
+        min: 10,
+        max: 50
     };
 
 }
@@ -722,11 +729,11 @@ function prepareDenominatorPairs() {
 
                 level = 1;
 
-            } else if (minimum <= 99) {
+            } else if (minimum <= 50) {
 
                 level = 2;
 
-            } else if (minimum <= 999) {
+            } else if (minimum <= 100) {
 
                 level = 3;
 
@@ -1167,6 +1174,19 @@ function shootBullet() {
 }
 
 /* ========================================
+   時間表示
+======================================== */
+
+function formatClearTime(seconds) {
+
+    const minutes = Math.floor(seconds / 60);
+    const remainingSeconds = seconds % 60;
+
+    return `${minutes}m${remainingSeconds}s`;
+
+}
+
+/* ========================================
    得点
 ======================================== */
 
@@ -1184,6 +1204,12 @@ function calculatePoint(enemyY) {
 function changeScore(point) {
 
     score += point;
+
+    if (score > CLEAR_SCORE && !gameOver){
+
+        clearGame();
+
+    }
 
     updateLevel();
 
@@ -1319,6 +1345,11 @@ function initGame(mode) {
     gameOver = false;
     gameStarted = true;
 
+    gameClear = false;
+    clearTime = 0;
+
+    gameStartTime = performance.now();
+
     clearInput();
 
     modeOverlay.style.display = "none";
@@ -1327,6 +1358,37 @@ function initGame(mode) {
     spawnEnemy();
 
     lastTime = performance.now();
+
+}
+
+/* ========================================
+   ゲームクリア
+======================================== */
+
+function clearGame() {
+
+    if (!gameStarted || gameOver) return;
+
+    // 経過時間を記録
+    clearTime = Math.floor(
+        (performance.now() - gameStartTime) / 1000
+    );
+
+    gameClear = true;
+    gameOver = true;
+
+    // ランキング保存
+    saveScore();
+
+    drawRanking();
+
+    // 次のモードへ
+    restartBtn.textContent =
+        gameMode === "reduce"
+            ? "通分モードへ"
+            : "Restart";
+
+    restartBtn.style.display = "block";
 
 }
 
@@ -1390,21 +1452,44 @@ function getScores(mode) {
 
 
 // 現在のモードにスコアを保存
-function saveScore(value) {
+function saveScore() {
 
     const scores = getScores(gameMode);
 
-    scores.push(value);
+    const record = {
 
-    scores.sort((a, b) => b - a);
+        score: score,
 
-    const topScores = scores.slice(0, 5);
+        clear: gameClear,
 
+        time: gameClear ? clearTime : null
+
+    };
+
+    scores.push(record);
+
+    scores.sort((a, b) => {
+
+        if(a.clear && !b.clear) return -1;
+
+        if(!a.clear && b.clear) return 1;
+
+        if(a.clear && b.clear) {
+
+            return a.time - b.time;
+
+        }
+
+        return b.score - a.score;
+
+    });
+
+    
     try {
 
         localStorage.setItem(
             getScoreKey(gameMode),
-            JSON.stringify(topScores)
+            JSON.stringify(scores.slice(0, 5))
         );
 
     } catch {
@@ -1415,36 +1500,50 @@ function saveScore(value) {
 
 }
 
+/* ========================================
+   ランキング表示
+======================================== */
 
-// 両方のランキングを表示
 function drawRanking() {
-
-    const reduceScores = getScores("reduce");
-
-    const commonScores = getScores("common");
 
     let html = "";
 
-    // 約分ランキング
-    html += "<b>約分TOP5</b><br>";
+    for (const [mode, title] of [
+        ["reduce", "約分TOP5"],
+        ["common", "通分TOP5"]
+    ]) {
 
-    reduceScores.forEach((s, i) => {
+        html += `<b>${title}</b><br>`;
 
-        html += `${i + 1}. ${s}<br>`;
+        const records = getScores(mode);
 
-    });
+        records.forEach((record, i) => {
 
-    // ランキング間の余白
-    html += "<br>";
+            let displayText;
 
-    // 通分ランキング
-    html += "<b>通分TOP5</b><br>";
+            if (typeof record === "number") {
 
-    commonScores.forEach((s, i) => {
+                // 以前のランキングとの互換性
+                displayText = `${record}点`;
 
-        html += `${i + 1}. ${s}<br>`;
+            } else if (record.clear) {
 
-    });
+                displayText =
+                    `クリア（${formatClearTime(record.time)}）`;
+
+            } else {
+
+                displayText = `${record.score}点`;
+
+            }
+
+            html += `${i + 1}. ${displayText}<br>`;
+
+        });
+
+        html += "<br>";
+
+    }
 
     rankingDisplay.innerHTML = html;
 
@@ -1704,35 +1803,33 @@ function draw() {
 
         ctx.save();
 
-        ctx.fillStyle = "red";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
 
+        ctx.fillStyle = gameClear ? "lime" : "red";
         ctx.font = "bold 45px Arial";
 
-        ctx.textAlign = "center";
-
         ctx.fillText(
-            "GAME OVER",
+            gameClear ? "GAME CLEAR!" : "GAME OVER",
             canvas.width / 2,
-            canvas.height / 2
+            canvas.height / 2 - 100
         );
 
         ctx.fillStyle = "white";
-
         ctx.font = "28px Arial";
 
-
         ctx.fillText(
-            "Final Score: " + score,
+            gameClear
+                ? `Clear Time: ${formatClearTime(clearTime)}`
+                : `Final Score: ${score}`,
             canvas.width / 2,
-            canvas.height / 2 + 20
+            canvas.height / 2 - 30
         );
 
         ctx.restore();
 
     }
-
-}
-
+} 
 /* ========================================
    キーボード
 ======================================== */
